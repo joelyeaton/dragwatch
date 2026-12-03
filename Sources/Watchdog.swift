@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import IOKit.pwr_mgt
 
 enum DragState: String {
   case unknown, working, broken
@@ -46,6 +47,11 @@ final class Watchdog {
   private let view: TestView
   private var testing = false
   private var failStreak = 0
+  private var lastInconclusive: String?
+  private var putOffSince: Date?
+  /// The longest a scheduled check waits for the display to stop being kept awake.
+  private static let longestPutOff: TimeInterval = 4 * 3600
+  private static let coveredReason = "something was covering the test square, so nothing was clicked"
   private var timer: Timer?
 
   init() {
@@ -74,7 +80,39 @@ final class Watchdog {
     Journal.shared.noteTapChanges()
     let due = lastTest.map { Date().timeIntervalSince($0) >= interval } ?? true
     guard due, Watchdog.quietEnoughToTest() else { return }
+    // Someone watching a video, on a call or presenting is not touching the mouse either,
+    // and a jumping pointer is the last thing they want. Those all keep the display awake,
+    // so wait while anything does, but not for ever: some people keep it awake all day.
+    if let holder = Watchdog.displayKeptAwakeBy() {
+      let now = Date()
+      if putOffSince == nil {
+        putOffSince = now
+        Journal.shared.note("check put off: \(holder) is keeping the display awake")
+      }
+      if let since = putOffSince, now.timeIntervalSince(since) < Watchdog.longestPutOff { return }
+      Journal.shared.note("check has waited \(Int(Watchdog.longestPutOff / 3600)) hours; running it anyway")
+    }
+    putOffSince = nil
     check()
+  }
+
+  /// The name of an app that is holding the display awake (video playback, a call, a
+  /// presentation, or a keep-awake utility), or nil if nothing is.
+  static func displayKeptAwakeBy() -> String? {
+    var byProcess: Unmanaged<CFDictionary>?
+    guard IOPMCopyAssertionsByProcess(&byProcess) == kIOReturnSuccess,
+          let all = byProcess?.takeRetainedValue() as? [NSNumber: [[String: Any]]] else { return nil }
+    let me = getpid()
+    for (pid, assertions) in all where pid.int32Value != me {
+      for assertion in assertions {
+        guard let type = assertion[kIOPMAssertionTypeKey] as? String,
+              type == "PreventUserIdleDisplaySleep" || type == "NoDisplaySleepAssertion",
+              (assertion[kIOPMAssertionLevelKey] as? Int ?? 0) != 0 else { continue }
+        return NSRunningApplication(processIdentifier: pid.int32Value)?.localizedName
+          ?? (assertion["Process Name"] as? String) ?? "an app"
+      }
+    }
+    return nil
   }
 
   /// Seconds since the most recent mouse or keyboard input.
@@ -87,9 +125,13 @@ final class Watchdog {
     [CGMouseButton.left, .right, .center].contains { CGEventSource.buttonState(.combinedSessionState, button: $0) }
   }
 
+  /// True when the screen is locked or this login session is not the one on screen
+  /// (fast user switching).
   private static func screenIsLocked() -> Bool {
     guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
-    return (session["CGSSessionScreenIsLocked"] as? Bool) == true
+    if (session["CGSSessionScreenIsLocked"] as? Bool) == true { return true }
+    if let onConsole = session[kCGSessionOnConsoleKey as String] as? Bool, !onConsole { return true }
+    return false
   }
 
   private static func quietEnoughToTest() -> Bool {
@@ -106,11 +148,13 @@ final class Watchdog {
       switch result {
       case .working:
         self.failStreak = 0
+        self.lastInconclusive = nil
         self.lastPassed = now
         self.setState(.working, at: now)
         completion?(result)
       case .broken:
         self.failStreak += 1
+        self.lastInconclusive = nil
         if self.failStreak >= 2 {
           self.setState(.broken, at: now)
           completion?(result)
@@ -118,10 +162,14 @@ final class Watchdog {
           DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { self.check(completion: completion) }
         }
       case .inconclusive(let why):
-        Journal.shared.note("check inconclusive: \(why)")
-        // Usually the pointer was in use at that instant. Try again in a couple of minutes
-        // rather than waiting a whole interval.
-        if self.interval > 120 { self.lastTest = now.addingTimeInterval(-(self.interval - 120)) }
+        // One line per run of the same reason, not one every retry.
+        if why != self.lastInconclusive { Journal.shared.note("check inconclusive: \(why)") }
+        self.lastInconclusive = why
+        // Usually the pointer was in use at that instant, so try again in a couple of minutes
+        // rather than waiting a whole interval. If the square was covered (a full-screen app,
+        // say), that is likely to last, so wait longer.
+        let retry: TimeInterval = why == Watchdog.coveredReason ? 600 : 120
+        if self.interval > retry { self.lastTest = now.addingTimeInterval(-(self.interval - retry)) }
         completion?(result)
       }
     }
@@ -145,7 +193,7 @@ final class Watchdog {
   // MARK: The check itself
 
   private func runTest(completion: @escaping (TestResult) -> Void) {
-    guard !testing else { return }
+    guard !testing else { completion(.inconclusive("a check was already running")); return }
     guard AXIsProcessTrusted() else { completion(.inconclusive("no Accessibility permission")); return }
     guard !Watchdog.anyButtonDown() else { completion(.inconclusive("a mouse button was held")); return }
     guard let primary = NSScreen.screens.first else { completion(.inconclusive("no display")); return }
@@ -180,7 +228,7 @@ final class Watchdog {
       self.testing = false
       completion(result)
     }
-    let covered = TestResult.inconclusive("something was covering the test square, so nothing was clicked")
+    let covered = TestResult.inconclusive(Watchdog.coveredReason)
 
     // Events are posted from a background thread so the check still completes if AppKit
     // runs a nested tracking loop on the main thread while the drag is in progress.

@@ -27,13 +27,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, AppAct
       "welcomeShown": false,
     ])
     rescue.enabled = defaults.bool(forKey: "rescueEnabled")
-    rescue.modifiers = CGEventFlags(rawValue: UInt64(defaults.integer(forKey: "rescueModifiers")))
+    // Only one of the offered combinations is accepted. Anything else in the setting (an
+    // empty or damaged value) falls back to the default.
+    let storedKeys = CGEventFlags(rawValue: UInt64(max(0, defaults.integer(forKey: "rescueModifiers"))))
+    rescue.modifiers = RescueDrag.presets.contains { $0.flags == storedKeys } ? storedKeys : RescueDrag.presets[0].flags
     watchdog.enabled = defaults.bool(forKey: "watchdogEnabled")
     watchdog.interval = TimeInterval(max(60, defaults.integer(forKey: "watchdogInterval")))
 
     let args = CommandLine.arguments
     if args.contains("--selftest") { runWatchdogSelfTest(); return }
-    if args.contains("--selftest-rescue") { runRescueSelfTest(); return }
+    if args.contains("--selftest-rescue") { runRescueSelfTest(breakTapsFirst: false); return }
+    if args.contains("--selftest-recovery") { runRescueSelfTest(breakTapsFirst: true); return }
+    if args.contains("--selftest-click") { runRescueSelfTest(breakTapsFirst: false, clickOnly: true); return }
     if args.contains("--show-target") { showTargetWindow(); return }
     // For checking the windows during development.
     previewNotGranted = args.contains("--preview-not-granted")
@@ -77,6 +82,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, AppAct
     }
   }
 
+  /// Opening DragWatch again while it is running (from Finder, Spotlight or Launchpad) shows
+  /// its window. A menu bar app that does nothing when opened looks like it failed to start.
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    if servicesStarted { showSettings() } else { showWelcome() }
+    return false
+  }
+
   private static var version: String {
     (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "dev"
   }
@@ -85,7 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, AppAct
     guard !servicesStarted else { return }
     servicesStarted = true
     Journal.shared.note("Accessibility permission granted; starting")
-    if !rescue.start() { Journal.shared.note("could not install the rescue-drag event taps") }
+    if !rescue.start() { Journal.shared.note("could not install the rescue-drag event taps yet; will keep trying") }
     watchdog.start()
     updateIcon()
     syncState()
@@ -328,9 +340,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, AppAct
     window.title = "DragWatch rescue self-test"
     window.level = .floating
     window.isReleasedWhenClosed = false
+    window.contentView = TargetView(frame: NSRect(origin: .zero, size: frame.size))
     window.orderFrontRegardless()
     targetWindow = window
     DispatchQueue.main.asyncAfter(deadline: .now() + 10) { exit(0) }
+  }
+
+  /// Says on standard output when it is pressed, so the self-test can tell whether a press
+  /// reached the window or was swallowed.
+  private final class TargetView: NSView {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) {
+      FileHandle.standardOutput.write("TARGET-PRESSED\n".data(using: .utf8)!)
+    }
   }
 
   private static func windowBounds(ownedBy pid: pid_t) -> CGRect? {
@@ -341,16 +363,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, AppAct
     return nil
   }
 
-  private func runRescueSelfTest() {
+  /// `breakTapsFirst` kills the taps first, the way macOS can, and relies on the health
+  /// check to notice and make new ones before the drag. `clickOnly` presses and releases
+  /// with the keys held but without moving: the window must get the click and stay put.
+  private func runRescueSelfTest(breakTapsFirst: Bool, clickOnly: Bool = false) {
     guard AXIsProcessTrusted() else { print("FAIL: no Accessibility permission"); exit(2) }
     rescue.enabled = true
     rescue.modifiers = [.maskControl, .maskAlternate]
     guard rescue.start() else { print("FAIL: could not install event taps"); exit(2) }
+    if breakTapsFirst {
+      rescue.breakTapsForTesting()
+      rescue.healthCheck()
+      print(rescue.running ? "taps were killed; the health check made new ones" : "taps were killed and NOT replaced")
+    }
 
     // The window to move must belong to another process, as it would in real use.
     let child = Process()
     child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
     child.arguments = ["--show-target"]
+    let childOutput = Pipe()
+    child.standardOutput = childOutput
+    let pressLock = NSLock()
+    var presses = 0
+    childOutput.fileHandleForReading.readabilityHandler = { handle in
+      let text = String(data: handle.availableData, encoding: .utf8) ?? ""
+      pressLock.lock(); presses += text.components(separatedBy: "TARGET-PRESSED").count - 1; pressLock.unlock()
+    }
     do { try child.run() } catch { print("FAIL: could not start the target window: \(error.localizedDescription)"); exit(2) }
     let saved = CGEvent(source: nil)?.location
 
@@ -385,18 +423,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, AppAct
       mouse(.leftMouseDown, start, mods)
       usleep(150_000)
       var p = start
-      for _ in 0..<10 {
-        p.x += 9
-        p.y += 6
-        mouse(.leftMouseDragged, p, mods)
-        usleep(30_000)
+      if !clickOnly {
+        for _ in 0..<10 {
+          p.x += 9
+          p.y += 6
+          mouse(.leftMouseDragged, p, mods)
+          usleep(30_000)
+        }
+        usleep(250_000)
       }
-      usleep(250_000)
       mouse(.leftMouseUp, p, mods)
       usleep(100_000)
       flags([])
-      usleep(400_000)
-      let after = AppDelegate.windowBounds(ownedBy: child.processIdentifier) ?? before
+      if clickOnly {
+        usleep(700_000)
+        let after = AppDelegate.windowBounds(ownedBy: child.processIdentifier) ?? before
+        pressLock.lock(); let got = presses; pressLock.unlock()
+        child.terminate()
+        DispatchQueue.main.async {
+          if let saved { CGWarpMouseCursorPosition(saved); CGAssociateMouseAndMouseCursorPosition(1) }
+          let still = abs(after.minX - before.minX) < 1 && abs(after.minY - before.minY) < 1
+          let ok = got == 1 && still
+          print("RESULT: \(ok ? "click passes through" : "click pass-through FAILED") — clicked with Control+Option held and no movement; the window received \(got) press(es) and \(still ? "stayed put" : "MOVED")")
+          exit(ok ? 0 : 1)
+        }
+        return
+      }
+      // The window's app answers the first Accessibility request slowly when it has only
+      // just launched, so the move can land a moment after the drag ends. Wait for it.
+      var after = before
+      var waited = 0
+      while waited < 3000 {
+        usleep(100_000)
+        waited += 100
+        after = AppDelegate.windowBounds(ownedBy: child.processIdentifier) ?? before
+        if abs(after.minX - before.minX - 90) < 6 && abs(after.minY - before.minY - 60) < 6 && waited >= 400 { break }
+      }
       child.terminate()
       DispatchQueue.main.async {
         let dx = after.minX - before.minX, dy = after.minY - before.minY
@@ -404,9 +466,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, AppAct
           CGWarpMouseCursorPosition(saved)
           CGAssociateMouseAndMouseCursorPosition(1)
         }
-        let ok = abs(dx - 90) < 6 && abs(dy - 60) < 6
-        print(String(format: "RESULT: %@ — dragged the pointer 90,60 with Control+Option held; window moved %.0f,%.0f (%d position updates)",
-                     ok ? "rescue drag works" : "rescue drag FAILED", dx, dy, self.rescue.movesApplied))
+        pressLock.lock(); let got = presses; pressLock.unlock()
+        // The window must have moved, and must not have been pressed: a rescue drag swallows the press.
+        let ok = abs(dx - 90) < 6 && abs(dy - 60) < 6 && got == 0
+        print(String(format: "RESULT: %@ — dragged the pointer 90,60 with Control+Option held; window moved %.0f,%.0f (%d position updates, settled %d ms after release, %d press(es) leaked to the window)",
+                     ok ? "rescue drag works" : "rescue drag FAILED", dx, dy, self.rescue.movesApplied, waited, got))
         exit(ok ? 0 : 1)
       }
     }

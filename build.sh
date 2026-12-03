@@ -16,8 +16,8 @@ cd "$(dirname "$0")"
 
 APP_NAME="DragWatch"
 BUNDLE_ID="${BUNDLE_ID:-com.yeatonstudios.dragwatch}"
-VERSION="${VERSION:-1.0.2}"
-BUILD="${BUILD:-3}"
+VERSION="${VERSION:-1.0.3}"
+BUILD="${BUILD:-4}"
 MIN_OS="13.0"
 SIGN_IDENTITY="${SIGN_IDENTITY:-}"
 

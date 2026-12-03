@@ -70,7 +70,9 @@ lists the apps that were running.
 
 - **Rescue drag.** Hold Control + Option and drag anywhere on a window to move it. This
   moves the window through the Accessibility API instead, which keeps working when the bug
-  is active. The keys can be changed in Settings.
+  is active. The keys can be changed in Settings. A click with the keys held that does not
+  move is passed on to the app under the pointer, so shortcuts that use those keys with a
+  click still work.
 - **Drag check** (optional, off by default). About once an hour, when you pause, it tests
   the call that fails: a small square appears near the bottom-left corner of the screen and
   the pointer jumps to it and back, which takes under a second. If dragging has broken, it
@@ -80,6 +82,8 @@ lists the apps that were running.
   If notifications are switched off for DragWatch it shows an alert window instead.
   The test only clicks once it has confirmed its own square is the frontmost thing at that
   spot. If a menu, another window or the lock screen is in the way, it skips the test.
+  It also waits while an app is keeping the display awake, which is what video players,
+  calls and presentations do, for up to four hours.
 
 ## Privacy
 
@@ -105,7 +109,9 @@ DragWatch updates itself through [Sparkle](https://sparkle-project.org).
 
 ## Requirements
 
-macOS 13 or later, and Accessibility permission.
+macOS 13 or later, and Accessibility permission. It has only been run on macOS 27.2.1 on
+Apple silicon, which is where the bug is. The Intel build passes its self-tests under
+Rosetta on that Mac; it has not been run on an Intel Mac or on older systems.
 
 ## Building
 
@@ -118,18 +124,21 @@ is in the keychain (ad-hoc otherwise). The first build downloads Sparkle into `V
 checks it against a pinned checksum. Bundle identifier, version and build number are set
 at the top of `build.sh` and can be overridden from the environment.
 
-Two self-tests can be run from a terminal that has Accessibility permission. Each borrows
-the pointer for under a second:
+Four self-tests can be run from a terminal that has Accessibility permission. Each borrows
+the pointer for a second or two. Quit any other running copy of DragWatch first: two
+copies both act on the same click.
 
 ```bash
-build/DragWatch.app/Contents/MacOS/DragWatch --selftest          # the watchdog check
-build/DragWatch.app/Contents/MacOS/DragWatch --selftest-rescue   # the rescue drag
+build/DragWatch.app/Contents/MacOS/DragWatch --selftest            # the watchdog check
+build/DragWatch.app/Contents/MacOS/DragWatch --selftest-rescue     # the rescue drag
+build/DragWatch.app/Contents/MacOS/DragWatch --selftest-click      # a click with the keys held passes through
+build/DragWatch.app/Contents/MacOS/DragWatch --selftest-recovery   # the rescue drag after its taps are killed
 ```
 
 ## Releasing
 
 ```bash
-NOTARY_PROFILE=<profile> VERSION=1.0.2 BUILD=3 ./release.sh
+NOTARY_PROFILE=<profile> VERSION=1.0.3 BUILD=4 ./release.sh
 ```
 
 Builds, notarises and staples the app, packages it as a signed, notarised disk image

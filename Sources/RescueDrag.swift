@@ -8,6 +8,8 @@ import ApplicationServices
 ///
 /// To stay out of the way, the tap that can swallow mouse events is only switched on
 /// while the modifier combination is held. A second, listen-only tap watches modifiers.
+/// A press with the keys held that is released without moving is a click, not a drag, and
+/// is handed back to the app under the pointer.
 final class RescueDrag {
   static let relevant: CGEventFlags = [.maskControl, .maskAlternate, .maskCommand, .maskShift, .maskSecondaryFn]
   static let presets: [(label: String, short: String, flags: CGEventFlags)] = [
@@ -18,7 +20,7 @@ final class RescueDrag {
   ]
 
   var modifiers: CGEventFlags = [.maskControl, .maskAlternate]
-  var enabled = true { didSet { if !enabled { modifiersHeld = false; setMouseTap(false) } } }
+  var enabled = true { didSet { if !enabled { modifiersHeld = false; dragging = false; setMouseTap(false) } } }
   private(set) var running = false
   /// Number of windows moved since launch, for the self-test and the menu.
   private(set) var movesApplied = 0
@@ -27,8 +29,24 @@ final class RescueDrag {
 
   private var flagsTap: CFMachPort?
   private var mouseTap: CFMachPort?
+  /// Whether the mouse tap is meant to be on. Every change goes through `setMouseTap`, which
+  /// only talks to macOS when this actually changes.
+  private var mouseTapOn = false
+  private var healthTimer: Timer?
+  private var flagsTapStuck = false
+  private var sources: [CFRunLoopSource] = []
+  /// Times macOS switched a tap off and it was switched back on, to stop a runaway.
+  private var recoveries: [Date] = []
   private var modifiersHeld = false
   private var dragging = false
+  /// Whether the pointer has travelled far enough in this press to count as a drag.
+  private var moved = false
+  /// The press that started this drag, kept so it can be handed back if it turns out to be a click.
+  private var downEvent: CGEvent?
+  /// How far the pointer must travel before a press becomes a drag, in points.
+  private static let slop: CGFloat = 4
+  /// Marks the clicks DragWatch posts itself, so its own tap lets them through. "DWRC".
+  private static let replayMark: Int64 = 0x4457_5243
   private var generation = 0
   private var mouseStart = CGPoint.zero
   private var windowStart: CGPoint?
@@ -37,9 +55,19 @@ final class RescueDrag {
   private var busy = false
   private let axQueue = DispatchQueue(label: "dragwatch.rescue.ax", qos: .userInteractive)
 
-  /// Installs the taps. Returns false when macOS refuses (no Accessibility permission).
+  /// Installs the taps and starts the health check. Returns false when macOS refuses
+  /// (no Accessibility permission); the health check then keeps trying.
+  @discardableResult
   func start() -> Bool {
-    if running { return true }
+    if healthTimer == nil {
+      let timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in self?.healthCheck() }
+      timer.tolerance = 2
+      healthTimer = timer
+    }
+    return running || installTaps()
+  }
+
+  private func installTaps() -> Bool {
     let me = Unmanaged.passUnretained(self).toOpaque()
     let flagsMask = CGEventMask(1) << CGEventMask(CGEventType.flagsChanged.rawValue)
     let mouseMask = (CGEventMask(1) << CGEventMask(CGEventType.leftMouseDown.rawValue))
@@ -51,9 +79,12 @@ final class RescueDrag {
                                      eventsOfInterest: mouseMask, callback: rescueMouseCallback, userInfo: me)
     else { return false }
     CGEvent.tapEnable(tap: mt, enable: false)
+    mouseTapOn = false
     for tap in [ft, mt] {
-      let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
-      CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+      if let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) {
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        sources.append(source)
+      }
     }
     flagsTap = ft
     mouseTap = mt
@@ -61,16 +92,111 @@ final class RescueDrag {
     return true
   }
 
+  /// Throws the taps away, so new ones can be made. Used when macOS has disabled them for
+  /// good, which happens if Accessibility permission is taken away and given back.
+  private func removeTaps() {
+    for source in sources { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+    sources = []
+    let old = [flagsTap, mouseTap].compactMap { $0 }
+    flagsTap = nil
+    mouseTap = nil
+    for tap in old { CFMachPortInvalidate(tap) }
+    mouseTapOn = false
+    modifiersHeld = false
+    dragging = false
+    downEvent = nil
+    running = false
+  }
+
+  /// For the self-test: kills the taps the way macOS can, without telling the rest of the class.
+  func breakTapsForTesting() {
+    for tap in [flagsTap, mouseTap].compactMap({ $0 }) { CFMachPortInvalidate(tap) }
+  }
+
+  /// True when these modifier flags are the rescue combination. An empty combination never
+  /// matches: it would turn every plain click into a rescue drag.
+  private func matches(_ flags: CGEventFlags) -> Bool {
+    enabled && !modifiers.isEmpty && flags.intersection(RescueDrag.relevant) == modifiers
+  }
+
+  /// Switches the mouse tap on or off. Does nothing unless the wanted state changes: macOS
+  /// answers every switch-off with a "tap disabled" event, so a call that is not needed is
+  /// not free.
   private func setMouseTap(_ on: Bool) {
-    if let mt = mouseTap { CGEvent.tapEnable(tap: mt, enable: on) }
+    guard on != mouseTapOn, let mt = mouseTap else { return }
+    mouseTapOn = on
+    CGEvent.tapEnable(tap: mt, enable: on)
+  }
+
+  /// True if a tap macOS switched off may be switched back on now. Refuses after several
+  /// in a short time, so a tap macOS keeps disabling is left alone until the next health check.
+  private func mayRecover() -> Bool {
+    let now = Date()
+    recoveries.removeAll { now.timeIntervalSince($0) > 10 }
+    guard recoveries.count < 5 else { return false }
+    recoveries.append(now)
+    return true
+  }
+
+  /// macOS says the mouse tap is off. That is expected whenever DragWatch switched it off
+  /// itself, and then there is nothing to do. It must never be answered by switching the tap
+  /// off again: that produces another such event, without end.
+  private func mouseTapWasDisabled() {
+    guard mouseTapOn, let mt = mouseTap else { return }
+    if mayRecover() {
+      CGEvent.tapEnable(tap: mt, enable: true)
+    } else {
+      mouseTapOn = false
+      dragging = false
+      Journal.shared.note("rescue drag: macOS keeps switching off the mouse tap; leaving it off for now")
+    }
+  }
+
+  private func flagsTapWasDisabled() {
+    guard let ft = flagsTap, mayRecover() else { return }
+    CGEvent.tapEnable(tap: ft, enable: true)
+  }
+
+  /// Every few seconds: puts back taps macOS has switched off (making new ones if it will
+  /// not switch the old ones back on), and corrects the remembered key and button state in
+  /// case an event was missed.
+  func healthCheck() {
+    if !running {
+      // Taps could not be made yet, or were thrown away. Try again once permission is there.
+      if AXIsProcessTrusted(), installTaps() {
+        Journal.shared.note("rescue drag: taps installed")
+        flagsTapStuck = false
+      }
+      return
+    }
+    if let ft = flagsTap, !CGEvent.tapIsEnabled(tap: ft) {
+      CGEvent.tapEnable(tap: ft, enable: true)
+      var back = CGEvent.tapIsEnabled(tap: ft)
+      if !back && AXIsProcessTrusted() {
+        removeTaps()
+        back = installTaps()
+      }
+      // One line per outage, not one every few seconds.
+      if back || !flagsTapStuck {
+        Journal.shared.note(back
+          ? "rescue drag: macOS had switched off the modifier-key tap; it is back on"
+          : "rescue drag: the modifier-key tap is off and macOS will not switch it back on")
+      }
+      flagsTapStuck = !back
+      guard running else { return }
+    }
+    modifiersHeld = matches(CGEventSource.flagsState(.combinedSessionState))
+    if dragging && !CGEventSource.buttonState(.combinedSessionState, button: .left) { dragging = false }
+    setMouseTap(modifiersHeld || dragging)
+    if mouseTapOn, let mt = mouseTap, !CGEvent.tapIsEnabled(tap: mt) { CGEvent.tapEnable(tap: mt, enable: true) }
   }
 
   fileprivate func handleFlags(_ type: CGEventType, _ event: CGEvent) {
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-      if let ft = flagsTap { CGEvent.tapEnable(tap: ft, enable: true) }
+      flagsTapWasDisabled()
       return
     }
-    modifiersHeld = enabled && event.flags.intersection(RescueDrag.relevant) == modifiers
+    modifiersHeld = matches(event.flags)
     setMouseTap(modifiersHeld || dragging)
   }
 
@@ -78,22 +204,43 @@ final class RescueDrag {
   fileprivate func handleMouse(_ type: CGEventType, _ event: CGEvent) -> Bool {
     switch type {
     case .tapDisabledByTimeout, .tapDisabledByUserInput:
-      setMouseTap(modifiersHeld || dragging)
+      mouseTapWasDisabled()
       return false
     case .leftMouseDown:
-      guard enabled, event.flags.intersection(RescueDrag.relevant) == modifiers else { return false }
+      // A click DragWatch is handing back (see `replayClick`) goes straight through.
+      if event.getIntegerValueField(.eventSourceUserData) == RescueDrag.replayMark { return false }
+      // A new press without the keys means any earlier rescue drag is over, even if its
+      // mouse-up was never seen. Without this, later plain drags would be swallowed.
+      guard matches(event.flags) else { dragging = false; return false }
+      downEvent = event.copy()
       begin(at: event.location)
       return true
     case .leftMouseDragged:
       guard dragging else { return false }
+      if !moved {
+        // Hold the window still until the pointer has clearly moved, so a click with a
+        // slightly unsteady hand stays a click.
+        let p = event.location
+        guard hypot(p.x - mouseStart.x, p.y - mouseStart.y) >= RescueDrag.slop else { return true }
+        moved = true
+      }
       pending = event.location
       kick()
       return true
     case .leftMouseUp:
+      if event.getIntegerValueField(.eventSourceUserData) == RescueDrag.replayMark { return false }
       guard dragging else { return false }
-      pending = event.location
       dragging = false
-      kick()
+      if moved {
+        pending = event.location
+        kick()
+      } else {
+        // The keys were held but nothing was dragged: it was a click. Give it back to the
+        // app under the pointer, so shortcuts that use these keys with a click still work.
+        generation += 1
+        replayClick(up: event)
+      }
+      downEvent = nil
       if !modifiersHeld { setMouseTap(false) }
       return true
     default:
@@ -101,8 +248,19 @@ final class RescueDrag {
     }
   }
 
+  /// Posts the swallowed press and this release again, marked so the tap ignores them.
+  private func replayClick(up: CGEvent) {
+    guard let down = downEvent, let release = up.copy() else { return }
+    for event in [down, release] { event.setIntegerValueField(.eventSourceUserData, value: RescueDrag.replayMark) }
+    DispatchQueue.main.async {
+      down.post(tap: .cgSessionEventTap)
+      release.post(tap: .cgSessionEventTap)
+    }
+  }
+
   private func begin(at point: CGPoint) {
     dragging = true
+    moved = false
     generation += 1
     let gen = generation
     mouseStart = point

@@ -20,6 +20,7 @@ final class Journal {
   /// How long a line stays in the log.
   static let retention: TimeInterval = 14 * 24 * 3600
   private var lastPrune: Date?
+  private var lastDisplays = ""
   var isObserving: Bool { !observers.isEmpty }
   private let stamp: DateFormatter = {
     let f = DateFormatter()
@@ -95,9 +96,17 @@ final class Journal {
     watch(dist, Notification.Name("com.apple.screensaver.didstart")) { _ in "screen saver started" }
     watch(dist, Notification.Name("com.apple.screensaver.didstop")) { _ in "screen saver stopped" }
 
-    watch(NotificationCenter.default, NSApplication.didChangeScreenParametersNotification) { _ in
-      "display configuration changed: \(Journal.describeDisplays())"
+    // macOS posts this for more than real changes (it arrives when some apps launch), so
+    // it is only written down when the displays are actually different.
+    lastDisplays = Journal.describeDisplays()
+    let token = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+      guard let self else { return }
+      let now = Journal.describeDisplays()
+      guard now != self.lastDisplays else { return }
+      self.lastDisplays = now
+      self.note("display configuration changed: \(now)")
     }
+    observers.append((NotificationCenter.default, token))
     note("Drag check on: recording app launches, sleep and wake, and display changes")
   }
 
@@ -126,9 +135,25 @@ final class Journal {
     }
   }
 
+  /// Taps as tracked for the running log: other apps only, and without the on/off state,
+  /// which many apps flip all day (DragWatch flips its own on every rescue drag).
+  private static func tapIdentities() -> Set<String> {
+    var count: UInt32 = 0
+    CGGetEventTapList(0, nil, &count)
+    guard count > 0 else { return [] }
+    var taps = [CGEventTapInformation](repeating: CGEventTapInformation(), count: Int(count))
+    CGGetEventTapList(count, &taps, &count)
+    let me = getpid()
+    return Set(taps.prefix(Int(count)).filter { $0.tappingProcess != me }.map { t in
+      let name = NSRunningApplication(processIdentifier: t.tappingProcess)?.localizedName ?? "pid \(t.tappingProcess)"
+      let kind = t.options == .defaultTap ? "can modify events" : "listen-only"
+      return "\(name): \(kind), mask 0x\(String(t.eventsOfInterest, radix: 16))"
+    })
+  }
+
   /// Logs event taps that appeared or disappeared since the last call.
   func noteTapChanges() {
-    let now = Set(Journal.tapDescriptions())
+    let now = Journal.tapIdentities()
     if tapsSeeded {
       for added in now.subtracting(knownTaps).sorted() { note("event tap appeared: \(added)") }
       for removed in knownTaps.subtracting(now).sorted() { note("event tap went away: \(removed)") }

@@ -2,7 +2,7 @@
 # Builds, notarises and packages DragWatch as a disk image for distribution outside the
 # Mac App Store.
 #
-#   NOTARY_PROFILE=<profile> VERSION=1.0.2 BUILD=3 ./release.sh
+#   NOTARY_PROFILE=<profile> VERSION=1.0.3 BUILD=4 ./release.sh
 #
 # NOTARY_PROFILE is the name of a notarytool keychain profile. Create one once with:
 #   xcrun notarytool store-credentials <profile> --apple-id <you@example.com> --team-id <TEAMID>
@@ -28,8 +28,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 : "${NOTARY_PROFILE:?Set NOTARY_PROFILE to a notarytool keychain profile name (see the top of this script)}"
-export VERSION="${VERSION:-1.0.2}"
-export BUILD="${BUILD:-3}"
+export VERSION="${VERSION:-1.0.3}"
+export BUILD="${BUILD:-4}"
 
 APP="build/DragWatch.app"
 DMG="build/DragWatch-$VERSION.dmg"
