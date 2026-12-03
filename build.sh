@@ -8,7 +8,7 @@
 # certificate it falls back to an ad-hoc signature, which runs locally but cannot be shipped.
 #
 # Override any of these from the environment:
-#   VERSION=1.0.1 BUILD=7 ./build.sh
+#   VERSION=1.1.0 BUILD=7 ./build.sh
 #   SIGN_IDENTITY="Developer ID Application: Example (TEAMID)" ./build.sh
 #   SIGN_IDENTITY=- ./build.sh        # force ad-hoc
 set -euo pipefail
@@ -16,8 +16,8 @@ cd "$(dirname "$0")"
 
 APP_NAME="DragWatch"
 BUNDLE_ID="${BUNDLE_ID:-com.yeatonstudios.dragwatch}"
-VERSION="${VERSION:-1.0.0}"
-BUILD="${BUILD:-1}"
+VERSION="${VERSION:-1.0.1}"
+BUILD="${BUILD:-2}"
 MIN_OS="13.0"
 SIGN_IDENTITY="${SIGN_IDENTITY:-}"
 

@@ -38,9 +38,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, AppAct
     // For checking the windows during development.
     previewNotGranted = args.contains("--preview-not-granted")
 
-    Journal.shared.startObserving()
     Journal.shared.note(String(format: "DragWatch %@ started (macOS %@, uptime %.1f hours)", AppDelegate.version,
                                ProcessInfo.processInfo.operatingSystemVersionString, ProcessInfo.processInfo.systemUptime / 3600))
+    // What happens on the Mac is only recorded while Drag check is on.
+    if watchdog.enabled { Journal.shared.startObserving() }
 
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let menu = NSMenu()
@@ -165,6 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, AppAct
   func setWatchdog(_ on: Bool) {
     watchdog.enabled = on
     defaults.set(on, forKey: "watchdogEnabled")
+    if on { Journal.shared.startObserving() } else { Journal.shared.stopObserving() }
     if on { Notifier.shared.requestAuthorization() }
     syncState()
   }

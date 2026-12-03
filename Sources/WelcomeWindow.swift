@@ -26,7 +26,7 @@ private struct WelcomeView: View {
                    text: "Hold \(state.rescueShort) and drag anywhere on a window.") { EmptyView() }
         FeatureRow(symbol: "bell.badge", title: "Drag check",
                    text: "Tells you when dragging breaks.",
-                   info: "About once an hour, when you pause, a small square appears near the bottom-left corner of the screen and the pointer jumps to it and back. It takes half a second.\n\nIf dragging has broken, you get a notification and a report of what happened on your Mac beforehand.") {
+                   info: "About once an hour, when you pause, a small square appears near the bottom-left corner of the screen and the pointer jumps to it and back. It takes under a second.\n\nIf dragging has broken, you get a notification and a report of what happened on your Mac beforehand. To write that report, DragWatch keeps a log of app launches, sleep and wake while Drag check is on. The log stays on your Mac.") {
           Toggle("Drag check", isOn: state.watchBinding).labelsHidden().toggleStyle(.switch)
         }
         FeatureRow(symbol: "menubar.rectangle", title: "Open at login",

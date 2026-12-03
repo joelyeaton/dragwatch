@@ -43,7 +43,7 @@ private struct SettingsView: View {
           }
         }
       } footer: {
-        footer("When you pause, a small square appears near the bottom-left corner of the screen and the pointer jumps to it and back. If dragging has broken, you get a notification and a report.")
+        footer("When you pause, a small square appears near the bottom-left corner of the screen and the pointer jumps to it and back. If dragging has broken, you get a notification and a report. While this is on, DragWatch logs app launches, sleep and wake for that report. The log stays on this Mac.")
       }
 
       Section {

@@ -27,7 +27,7 @@ private final class TestView: NSView {
 
 /// Periodically checks whether macOS still honours app-initiated window drags.
 ///
-/// The check shows a small square for about half a second, presses on it with a simulated
+/// The check shows a small square for a little under a second, presses on it with a simulated
 /// click, drags, and sees whether the square followed. Because that borrows the pointer, it
 /// only runs when the mouse and keyboard have been still for a few seconds, and never when
 /// you have been away for a while (so it cannot keep the display awake).
@@ -69,8 +69,8 @@ final class Watchdog {
   }
 
   private func tick() {
-    Journal.shared.noteTapChanges()
     guard enabled, !testing, AXIsProcessTrusted() else { return }
+    Journal.shared.noteTapChanges()
     let due = lastTest.map { Date().timeIntervalSince($0) >= interval } ?? true
     guard due, Watchdog.quietEnoughToTest() else { return }
     check()

@@ -26,22 +26,62 @@ affected apps:
 Warning: Window move completed without beginning
 ```
 
-What triggers it is not known. On the Mac where it was tracked down it appeared after about
-a week without logging out. If you can reproduce it, the reports DragWatch writes (below)
-are worth attaching to a Feedback Assistant report to Apple.
+and this from WindowServer, once for each drag it refuses:
+
+```
+[com.apple.SkyLight:packages] no client initiated window drag trait gesture to activate for mouse
+```
+
+To see whether your Mac is affected, try to drag a stuck window a few times and then run:
+
+```bash
+log show --last 10m --predicate 'process == "WindowServer" AND eventMessage CONTAINS "no client initiated window drag"'
+```
+
+A line for each attempt means it is this bug. A single stray line now and then also turns
+up on a Mac where dragging works, so one on its own does not mean much.
+
+### Known reports
+
+Apple has this on file. If you report it too, mention the first number so yours is linked
+to the same problem:
+
+- **FB25207761**: the first public report, filed against the macOS 27.2 beta.
+- **FB25841043**: filed for the Mac DragWatch was written on, running 27.2.1, with a
+  sysdiagnose and the WindowServer log from when it broke.
+
+The same symptom has been reported to the apps it shows up in:
+
+- [anthropics/claude-code#102613](https://github.com/anthropics/claude-code/issues/102613)
+- [warpdotdev/warp#16508](https://github.com/warpdotdev/warp/issues/16508)
+- [microsoft/vscode#350518](https://github.com/microsoft/vscode/issues/350518)
+
+None of those apps can fix it, since the refusal comes from macOS.
+
+What triggers it is not known. On the Mac where it was tracked down, WindowServer had been
+running for about a week when the first refusal was logged. Some people in the reports
+above suspect it starts after a session that feeds the Mac input from somewhere else, such
+as Universal Control, a remote desktop connection or iPhone Mirroring. That has not been
+confirmed. If you can reproduce it, the reports DragWatch writes (below) are worth
+attaching to a Feedback Assistant report to Apple.
 
 ## What DragWatch does
 
 - **Rescue drag.** Hold Control + Option and drag anywhere on a window to move it. This
   moves the window through the Accessibility API instead, which keeps working when the bug
   is active. The keys can be changed in Settings.
-- **Drag check** (optional). About once an hour, when you pause, it runs a half-second test
-  of the call that fails: a small square appears near the bottom-left corner of the screen
-  and the pointer jumps to it and back. If dragging has broken, it notifies you and writes
-  a report of what happened on the Mac since the last test that passed: app launches and
-  quits, sleep and wake, screen lock, display changes and new event taps. That report is
-  the best lead on what sets the bug off.
+- **Drag check** (optional, off by default). About once an hour, when you pause, it tests
+  the call that fails: a small square appears near the bottom-left corner of the screen and
+  the pointer jumps to it and back, which takes under a second. If dragging has broken, it
+  notifies you and writes a report of what happened on the Mac since the last test that
+  passed: app launches and quits, sleep and wake, screen lock, display changes and new
+  event taps. That report is the best lead on what sets the bug off.
   If notifications are switched off for DragWatch it shows an alert window instead.
+
+To write that report, DragWatch keeps a log of those events while Drag check is on. With
+Drag check off it records none of them. The log and the reports stay on your Mac, in
+`~/Library/Logs/DragWatch`; DragWatch sends nothing anywhere. The only network request it
+makes is the check for updates.
 
 ## Install
 
@@ -49,8 +89,6 @@ Download the disk image from the
 [latest release](https://github.com/joelyeaton/dragwatch/releases/latest), open it and drag
 DragWatch to Applications. The first time it runs it asks for Accessibility access, which
 it needs in order to move windows.
-
-Reports are saved in `~/Library/Logs/DragWatch`.
 
 DragWatch updates itself through [Sparkle](https://sparkle-project.org).
 
@@ -80,7 +118,7 @@ build/DragWatch.app/Contents/MacOS/DragWatch --selftest-rescue   # the rescue dr
 ## Releasing
 
 ```bash
-NOTARY_PROFILE=<profile> VERSION=1.0.0 BUILD=1 ./release.sh
+NOTARY_PROFILE=<profile> VERSION=1.0.1 BUILD=2 ./release.sh
 ```
 
 Builds, notarises and staples the app, packages it as a signed, notarised disk image

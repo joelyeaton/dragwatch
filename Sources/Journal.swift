@@ -4,6 +4,9 @@ import AppKit
 /// quitting, sleep and wake, screen lock, display changes, Space changes, and new event taps.
 /// When the watchdog sees dragging break, the entries since the last passing check go into
 /// an incident report.
+///
+/// The record is only kept while Drag check is on (`startObserving` / `stopObserving`). With
+/// it off, the log holds nothing but DragWatch's own start-up and error notes.
 final class Journal {
   static let shared = Journal()
 
@@ -12,6 +15,8 @@ final class Journal {
   private var entries: [(date: Date, text: String)] = []
   private var knownTaps: Set<String> = []
   private var tapsSeeded = false
+  private var observers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
+  var isObserving: Bool { !observers.isEmpty }
   private let stamp: DateFormatter = {
     let f = DateFormatter()
     f.dateFormat = "yyyy-MM-dd HH:mm:ss"
@@ -45,30 +50,47 @@ final class Journal {
   }
 
   func startObserving() {
-    let ws = NSWorkspace.shared.notificationCenter
+    guard observers.isEmpty else { return }
     func appName(_ n: Notification) -> String {
       let app = n.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
       return "\(app?.localizedName ?? "?") (\(app?.bundleIdentifier ?? "no bundle id"))"
     }
-    ws.addObserver(forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main) { [weak self] n in self?.note("app launched: \(appName(n))") }
-    ws.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) { [weak self] n in self?.note("app quit: \(appName(n))") }
-    ws.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in self?.note("system going to sleep") }
-    ws.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.note("system woke") }
-    ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in self?.note("displays went to sleep") }
-    ws.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in self?.note("displays woke") }
-    ws.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.note("login session switched out") }
-    ws.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.note("login session switched in") }
-    ws.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in self?.note("active Space changed") }
+    func watch(_ center: NotificationCenter, _ name: Notification.Name, _ text: @escaping (Notification) -> String) {
+      let token = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] n in self?.note(text(n)) }
+      observers.append((center, token))
+    }
+
+    let ws = NSWorkspace.shared.notificationCenter
+    watch(ws, NSWorkspace.didLaunchApplicationNotification) { "app launched: \(appName($0))" }
+    watch(ws, NSWorkspace.didTerminateApplicationNotification) { "app quit: \(appName($0))" }
+    watch(ws, NSWorkspace.willSleepNotification) { _ in "system going to sleep" }
+    watch(ws, NSWorkspace.didWakeNotification) { _ in "system woke" }
+    watch(ws, NSWorkspace.screensDidSleepNotification) { _ in "displays went to sleep" }
+    watch(ws, NSWorkspace.screensDidWakeNotification) { _ in "displays woke" }
+    watch(ws, NSWorkspace.sessionDidResignActiveNotification) { _ in "login session switched out" }
+    watch(ws, NSWorkspace.sessionDidBecomeActiveNotification) { _ in "login session switched in" }
+    watch(ws, NSWorkspace.activeSpaceDidChangeNotification) { _ in "active Space changed" }
 
     let dist = DistributedNotificationCenter.default()
-    dist.addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in self?.note("screen locked") }
-    dist.addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in self?.note("screen unlocked") }
-    dist.addObserver(forName: Notification.Name("com.apple.screensaver.didstart"), object: nil, queue: .main) { [weak self] _ in self?.note("screen saver started") }
-    dist.addObserver(forName: Notification.Name("com.apple.screensaver.didstop"), object: nil, queue: .main) { [weak self] _ in self?.note("screen saver stopped") }
+    watch(dist, Notification.Name("com.apple.screenIsLocked")) { _ in "screen locked" }
+    watch(dist, Notification.Name("com.apple.screenIsUnlocked")) { _ in "screen unlocked" }
+    watch(dist, Notification.Name("com.apple.screensaver.didstart")) { _ in "screen saver started" }
+    watch(dist, Notification.Name("com.apple.screensaver.didstop")) { _ in "screen saver stopped" }
 
-    NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
-      self?.note("display configuration changed: \(Journal.describeDisplays())")
+    watch(NotificationCenter.default, NSApplication.didChangeScreenParametersNotification) { _ in
+      "display configuration changed: \(Journal.describeDisplays())"
     }
+    note("Drag check on: recording app launches, sleep and wake, and display changes")
+  }
+
+  /// Stops recording. What is already in the log stays there.
+  func stopObserving() {
+    guard !observers.isEmpty else { return }
+    for o in observers { o.center.removeObserver(o.token) }
+    observers.removeAll()
+    knownTaps = []
+    tapsSeeded = false
+    note("Drag check off: recording stopped")
   }
 
   // MARK: Event taps
