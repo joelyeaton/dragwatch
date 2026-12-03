@@ -1,0 +1,4 @@
+# Build output, including signed apps and release zips
+build/
+
+.DS_Store
