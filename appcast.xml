@@ -5,22 +5,26 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <title>DragWatch</title>
     <link>https://github.com/joelyeaton/dragwatch</link>
     <item>
-      <title>DragWatch 1.0.2</title>
-      <pubDate>Thu, 03 Dec 2026 17:26:42 +0000</pubDate>
-      <sparkle:version>3</sparkle:version>
-      <sparkle:shortVersionString>1.0.2</sparkle:shortVersionString>
+      <title>DragWatch 1.0.3</title>
+      <pubDate>Thu, 03 Dec 2026 18:56:18 +0000</pubDate>
+      <sparkle:version>4</sparkle:version>
+      <sparkle:shortVersionString>1.0.3</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/joelyeaton/dragwatch/releases/tag/v1.0.2</link>
-      <description><![CDATA[<ul>
-  <li>Drag check now confirms its test square is the frontmost thing on screen before it clicks. If a menu, another window or the lock screen is in the way, it skips the test instead.</li>
-  <li>Log lines are removed after two weeks.</li>
-  <li>Reports now say at the top that they list the apps that were running, so you can read one before sharing it.</li>
-  <li>The update feed is now signed, and DragWatch ignores one that is not.</li>
+      <link>https://github.com/joelyeaton/dragwatch/releases/tag/v1.0.3</link>
+      <description><![CDATA[<p><b>Please update.</b> Versions 1.0.0 to 1.0.2 had a bug that kept DragWatch busy in the background, using a noticeable share of one processor core. After a few minutes it could also stop the rescue drag from working and leave the menu slow to open.</p>
+<ul>
+  <li>Fixed the background loop. DragWatch now uses no processor time while idle.</li>
+  <li>If macOS switches off DragWatch's input taps, it notices within a few seconds and puts them back.</li>
+  <li>A click with the rescue keys held that does not move is now passed on to the app, instead of being swallowed.</li>
+  <li>Drag check waits while an app is keeping the display awake (a video, a call, a presentation), for up to four hours.</li>
+  <li>Opening DragWatch while it is already running now shows its Settings window.</li>
+  <li>Fixed "Check Now" staying greyed out if it was pressed while a scheduled check was running.</li>
+  <li>The log no longer fills with display and event-tap lines that were not real changes.</li>
 </ul>]]></description>
-      <enclosure url="https://github.com/joelyeaton/dragwatch/releases/download/v1.0.2/DragWatch-1.0.2.dmg" type="application/octet-stream" sparkle:edSignature="nB9YYsrtCyebS23Bh88v+ZXU6OpGye3HOi2+rv9Qj8qXIvaDecY6ER5WhVI1j6gst41f5eaCHIzo8QF4hBX/DA==" length="1847517"></enclosure>
+      <enclosure url="https://github.com/joelyeaton/dragwatch/releases/download/v1.0.3/DragWatch-1.0.3.dmg" type="application/octet-stream" sparkle:edSignature="x0dmjEv0fLIgzqDZKrgK5FQNfLurWMsTlWtE3EkfRtnDtX23Ka0p54FWf9Tq6fi7QmNQEPWduE3W7SeqL2w2Cg==" length="1879949"></enclosure>
     </item>
   </channel>
 </rss><!-- sparkle-signatures:
-edSignature: Z4LSq4JZ0Oejwg2h8xUlB+9JKHvdkP1j5n66J+lhnDWUr+07s/6qNyYBp3lilj+/dSmytWfGAntL6vMizWvPCg==
-length: 1653
+edSignature: os8lgzz0hE93q/je/wvXhqRmMrsdCMXd7+ldFW+acvjwGR3aNoX9F5zRUDW6C6Gt3gBFTYtMNQEiZ+z0BwJcBQ==
+length: 2200
 -->
