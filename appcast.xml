@@ -4,14 +4,18 @@
     <title>DragWatch</title>
     <link>https://github.com/joelyeaton/dragwatch</link>
     <item>
-      <title>DragWatch 1.0.0</title>
-      <pubDate>Thu, 03 Dec 2026 16:30:41 +0000</pubDate>
-      <sparkle:version>1</sparkle:version>
-      <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+      <title>DragWatch 1.0.1</title>
+      <pubDate>Thu, 03 Dec 2026 17:10:57 +0000</pubDate>
+      <sparkle:version>2</sparkle:version>
+      <sparkle:shortVersionString>1.0.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-      <link>https://github.com/joelyeaton/dragwatch/releases/tag/v1.0.0</link>
-
-      <enclosure url="https://github.com/joelyeaton/dragwatch/releases/download/v1.0.0/DragWatch-1.0.0.dmg" type="application/octet-stream" sparkle:edSignature="ZzemokOucQOLyrageULJrIxewQgzzNTCHUwXbKSE5DlPDtYcl0dowBo3u3B21AbgWaJAqR6KsMAAqvvG91YiDQ==" length="1841010" />
+      <link>https://github.com/joelyeaton/dragwatch/releases/tag/v1.0.1</link>
+      <description><![CDATA[<ul>
+  <li>DragWatch now logs app launches, sleep and wake only while Drag check is on. With Drag check off it records none of them.</li>
+  <li>Settings and the welcome window now say what Drag check logs, and that the log stays on your Mac.</li>
+  <li>Corrected the description of the drag test: it takes a little under a second, not half a second.</li>
+</ul>]]></description>
+      <enclosure url="https://github.com/joelyeaton/dragwatch/releases/download/v1.0.1/DragWatch-1.0.1.dmg" type="application/octet-stream" sparkle:edSignature="VAgjcKO+sqAfTmB0YAX1y9DkXG4UIALm5F1zsRZXNdDt/8KtmdO5ElSERWKT0rbnSWc8XU7gAgWCSzfe0lAADQ==" length="1840093" />
     </item>
   </channel>
 </rss>
