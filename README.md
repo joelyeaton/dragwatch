@@ -63,7 +63,8 @@ running for about a week when the first refusal was logged. Some people in the r
 above suspect it starts after a session that feeds the Mac input from somewhere else, such
 as Universal Control, a remote desktop connection or iPhone Mirroring. That has not been
 confirmed. If you can reproduce it, the reports DragWatch writes (below) are worth
-attaching to a Feedback Assistant report to Apple.
+attaching to a Feedback Assistant report to Apple. Read a report before you send it: it
+lists the apps that were running.
 
 ## What DragWatch does
 
@@ -77,11 +78,21 @@ attaching to a Feedback Assistant report to Apple.
   passed: app launches and quits, sleep and wake, screen lock, display changes and new
   event taps. That report is the best lead on what sets the bug off.
   If notifications are switched off for DragWatch it shows an alert window instead.
+  The test only clicks once it has confirmed its own square is the frontmost thing at that
+  spot. If a menu, another window or the lock screen is in the way, it skips the test.
 
-To write that report, DragWatch keeps a log of those events while Drag check is on. With
-Drag check off it records none of them. The log and the reports stay on your Mac, in
-`~/Library/Logs/DragWatch`; DragWatch sends nothing anywhere. The only network request it
-makes is the check for updates.
+## Privacy
+
+- DragWatch watches the modifier keys and, while you hold the rescue keys, the mouse. It
+  does not read what you type, and nothing it sees is stored.
+- To write its reports, DragWatch keeps a log of app launches and quits, sleep and wake,
+  screen lock and display changes while Drag check is on. With Drag check off it records
+  none of them. Log lines are removed after two weeks.
+- A report also lists every app that was running when dragging broke. Reports are kept
+  until you delete them. Read one through before you attach it to anything.
+- The log and the reports stay on your Mac, in `~/Library/Logs/DragWatch`. DragWatch sends
+  nothing anywhere: no analytics, no account. Its only network request is the check for
+  updates, which fetches a file from GitHub.
 
 ## Install
 
@@ -118,16 +129,19 @@ build/DragWatch.app/Contents/MacOS/DragWatch --selftest-rescue   # the rescue dr
 ## Releasing
 
 ```bash
-NOTARY_PROFILE=<profile> VERSION=1.0.1 BUILD=2 ./release.sh
+NOTARY_PROFILE=<profile> VERSION=1.0.2 BUILD=3 ./release.sh
 ```
 
 Builds, notarises and staples the app, packages it as a signed, notarised disk image
 (`build/DragWatch-<version>.dmg`), and rewrites `appcast.xml`, the feed installed copies
 check for updates. Every release needs a higher `BUILD` than the last.
 
-The feed is signed with a Sparkle update key kept in the releasing Mac's keychain
-(`Vendor/Sparkle-*/bin/generate_keys` creates or shows it). Its public half is in `build.sh`.
-Keep a backup of that key: installed copies only accept updates signed with it.
+Both the disk image and the feed are signed with a Sparkle update key kept in the releasing
+Mac's keychain (`Vendor/Sparkle-*/bin/generate_keys` creates or shows it). Its public half
+is in `build.sh`. Installed copies only accept an update signed with that key, and from
+1.0.2 they also ignore a feed that is not signed with it, so someone who got control of
+this repository could not change what the update window says. Keep a backup of the key.
+`appcast.xml` must not be edited by hand: any change needs it signed again.
 
 To publish, attach the disk image to a GitHub release, then commit and push `appcast.xml`.
 The exact commands are at the top of `release.sh`.

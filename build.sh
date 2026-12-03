@@ -16,8 +16,8 @@ cd "$(dirname "$0")"
 
 APP_NAME="DragWatch"
 BUNDLE_ID="${BUNDLE_ID:-com.yeatonstudios.dragwatch}"
-VERSION="${VERSION:-1.0.1}"
-BUILD="${BUILD:-2}"
+VERSION="${VERSION:-1.0.2}"
+BUILD="${BUILD:-3}"
 MIN_OS="13.0"
 SIGN_IDENTITY="${SIGN_IDENTITY:-}"
 
@@ -83,6 +83,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>NSHighResolutionCapable</key><true/>
   <key>SUFeedURL</key><string>$FEED_URL</string>
   <key>SUPublicEDKey</key><string>$UPDATE_PUBLIC_KEY</string>
+  <key>SUVerifyUpdateBeforeExtraction</key><true/>
+  <key>SURequireSignedFeed</key><true/>
   <key>SUEnableAutomaticChecks</key><true/>
 </dict>
 </plist>

@@ -69,6 +69,7 @@ final class Watchdog {
   }
 
   private func tick() {
+    Journal.shared.pruneIfDue()
     guard enabled, !testing, AXIsProcessTrusted() else { return }
     Journal.shared.noteTapChanges()
     let due = lastTest.map { Date().timeIntervalSince($0) >= interval } ?? true
@@ -84,6 +85,11 @@ final class Watchdog {
 
   private static func anyButtonDown() -> Bool {
     [CGMouseButton.left, .right, .center].contains { CGEventSource.buttonState(.combinedSessionState, button: $0) }
+  }
+
+  private static func screenIsLocked() -> Bool {
+    guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+    return (session["CGSSessionScreenIsLocked"] as? Bool) == true
   }
 
   private static func quietEnoughToTest() -> Bool {
@@ -143,6 +149,7 @@ final class Watchdog {
     guard AXIsProcessTrusted() else { completion(.inconclusive("no Accessibility permission")); return }
     guard !Watchdog.anyButtonDown() else { completion(.inconclusive("a mouse button was held")); return }
     guard let primary = NSScreen.screens.first else { completion(.inconclusive("no display")); return }
+    guard !Watchdog.screenIsLocked() else { completion(.inconclusive("the screen was locked")); return }
     testing = true
 
     let visible = primary.visibleFrame
@@ -156,6 +163,25 @@ final class Watchdog {
     let start = CGPoint(x: home.x + size.width / 2, y: primary.frame.height - (home.y + size.height / 2))
     let savedCursor = CGEvent(source: nil)?.location
 
+    // The press goes to whatever is under the pointer, so it is only sent once the test
+    // square is confirmed to be the frontmost thing at that spot. An open menu, a
+    // full-screen window or the lock screen on top of it means no click at all.
+    let centre = NSPoint(x: home.x + size.width / 2, y: home.y + size.height / 2)
+    let squareIsOnTop = { [panel] in
+      NSWindow.windowNumber(at: centre, belowWindowWithWindowNumber: 0) == panel.windowNumber
+    }
+    let finish: (TestResult) -> Void = { result in
+      self.panel.orderOut(nil)
+      self.panel.setFrameOrigin(home)
+      if let savedCursor {
+        CGWarpMouseCursorPosition(savedCursor)
+        CGAssociateMouseAndMouseCursorPosition(1)
+      }
+      self.testing = false
+      completion(result)
+    }
+    let covered = TestResult.inconclusive("something was covering the test square, so nothing was clicked")
+
     // Events are posted from a background thread so the check still completes if AppKit
     // runs a nested tracking loop on the main thread while the drag is in progress.
     DispatchQueue.global(qos: .userInteractive).async {
@@ -167,8 +193,16 @@ final class Watchdog {
         e.post(tap: .cghidEventTap)
       }
       usleep(120_000)
+      guard DispatchQueue.main.sync(execute: squareIsOnTop) else {
+        DispatchQueue.main.async { finish(covered) }
+        return
+      }
       post(.mouseMoved, start)
       usleep(90_000)
+      guard DispatchQueue.main.sync(execute: squareIsOnTop) else {
+        DispatchQueue.main.async { finish(covered) }
+        return
+      }
       post(.leftMouseDown, start)
       usleep(70_000)
       var p = start
@@ -185,20 +219,11 @@ final class Watchdog {
       DispatchQueue.main.async {
         let origin = self.panel.frame.origin
         let moved = hypot(origin.x - home.x, origin.y - home.y)
-        let result: TestResult
         if !self.view.gotMouseDown {
-          result = .inconclusive("the test click did not reach the test square")
+          finish(.inconclusive("the test click did not reach the test square"))
         } else {
-          result = moved > 12 ? .working : .broken
+          finish(moved > 12 ? .working : .broken)
         }
-        self.panel.orderOut(nil)
-        self.panel.setFrameOrigin(home)
-        if let savedCursor {
-          CGWarpMouseCursorPosition(savedCursor)
-          CGAssociateMouseAndMouseCursorPosition(1)
-        }
-        self.testing = false
-        completion(result)
       }
     }
   }

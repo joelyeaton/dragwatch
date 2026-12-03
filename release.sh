@@ -2,7 +2,7 @@
 # Builds, notarises and packages DragWatch as a disk image for distribution outside the
 # Mac App Store.
 #
-#   NOTARY_PROFILE=<profile> VERSION=1.0.1 BUILD=2 ./release.sh
+#   NOTARY_PROFILE=<profile> VERSION=1.0.2 BUILD=3 ./release.sh
 #
 # NOTARY_PROFILE is the name of a notarytool keychain profile. Create one once with:
 #   xcrun notarytool store-credentials <profile> --apple-id <you@example.com> --team-id <TEAMID>
@@ -13,8 +13,10 @@
 #
 # Result:
 #   build/DragWatch-<version>.dmg   signed, notarised and stapled
-#   appcast.xml                     the update feed, pointing at that disk image and signed
-#                                   with the Sparkle update key in your keychain
+#   appcast.xml                     the update feed, pointing at that disk image. The disk
+#                                   image's signature is in it, and the feed itself is signed
+#                                   too, both with the Sparkle update key in your keychain.
+#                                   Do not edit it by hand: any change needs it signed again.
 #
 # Every release needs a higher BUILD than the last: that number is how installed copies
 # tell that an update is newer. Optional release notes go in release-notes/<version>.html.
@@ -26,8 +28,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 : "${NOTARY_PROFILE:?Set NOTARY_PROFILE to a notarytool keychain profile name (see the top of this script)}"
-export VERSION="${VERSION:-1.0.1}"
-export BUILD="${BUILD:-2}"
+export VERSION="${VERSION:-1.0.2}"
+export BUILD="${BUILD:-3}"
 
 APP="build/DragWatch.app"
 DMG="build/DragWatch-$VERSION.dmg"
@@ -96,6 +98,10 @@ $NOTES
   </channel>
 </rss>
 FEED
+xmllint --noout appcast.xml
+# Installed copies (1.0.2 and later) ignore a feed that is not signed with the update key.
+"$SPARKLE_BIN/sign_update" appcast.xml
+"$SPARKLE_BIN/sign_update" --verify appcast.xml
 xmllint --noout appcast.xml
 
 echo

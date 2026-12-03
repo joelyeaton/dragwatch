@@ -7,6 +7,7 @@ import AppKit
 ///
 /// The record is only kept while Drag check is on (`startObserving` / `stopObserving`). With
 /// it off, the log holds nothing but DragWatch's own start-up and error notes.
+/// Log lines older than two weeks are removed. Incident reports are kept until deleted.
 final class Journal {
   static let shared = Journal()
 
@@ -16,6 +17,9 @@ final class Journal {
   private var knownTaps: Set<String> = []
   private var tapsSeeded = false
   private var observers: [(center: NotificationCenter, token: NSObjectProtocol)] = []
+  /// How long a line stays in the log.
+  static let retention: TimeInterval = 14 * 24 * 3600
+  private var lastPrune: Date?
   var isObserving: Bool { !observers.isEmpty }
   private let stamp: DateFormatter = {
     let f = DateFormatter()
@@ -27,11 +31,25 @@ final class Journal {
     directory = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DragWatch", isDirectory: true)
     logURL = directory.appendingPathComponent("journal.log")
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    if let size = (try? FileManager.default.attributesOfItem(atPath: logURL.path))?[.size] as? Int, size > 2_000_000 {
-      let old = directory.appendingPathComponent("journal.old.log")
-      try? FileManager.default.removeItem(at: old)
-      try? FileManager.default.moveItem(at: logURL, to: old)
-    }
+    // An earlier version rotated the log into this file; it is no longer written.
+    try? FileManager.default.removeItem(at: directory.appendingPathComponent("journal.old.log"))
+    pruneIfDue()
+  }
+
+  /// Once a day, drops log lines older than the retention period.
+  func pruneIfDue(now: Date = Date()) {
+    if let last = lastPrune, now.timeIntervalSince(last) < 24 * 3600 { return }
+    lastPrune = now
+    let cutoff = now.addingTimeInterval(-Journal.retention)
+    entries.removeAll { $0.date < cutoff }
+    guard let text = try? String(contentsOf: logURL, encoding: .utf8) else { return }
+    // Every line starts with a "yyyy-MM-dd HH:mm:ss" stamp, which sorts as text.
+    let cutoffStamp = stamp.string(from: cutoff)
+    let lines = text.split(separator: "\n", omittingEmptySubsequences: true)
+    let kept = lines.filter { $0.prefix(cutoffStamp.count) >= cutoffStamp }
+    guard kept.count != lines.count else { return }
+    let out = kept.isEmpty ? "" : kept.joined(separator: "\n") + "\n"
+    try? out.write(to: logURL, atomically: true, encoding: .utf8)
   }
 
   func note(_ text: String) {
@@ -135,6 +153,10 @@ final class Journal {
     var out: [String] = []
     out.append("DragWatch incident report")
     out.append("=========================")
+    out.append("")
+    out.append("Before you share this file: it lists the apps that were running on this Mac and when")
+    out.append("each one was opened or quit. Read it through, and remove anything you would rather")
+    out.append("keep to yourself.")
     out.append("")
     out.append("macOS refused an app-initiated window drag (the call Chrome, Electron apps and other")
     out.append("custom-title-bar apps use). Windows with standard title bars are usually unaffected.")
