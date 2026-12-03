@@ -11,6 +11,8 @@ protocol AppActions: AnyObject {
   func checkNow(notify: Bool)
   func showReports()
   func openNotificationSettings()
+  func setAutomaticUpdates(_ on: Bool)
+  func checkForUpdates()
 }
 
 /// A snapshot of the app for the welcome and settings windows. The app delegate owns the
@@ -30,6 +32,8 @@ final class AppState: ObservableObject {
   @Published var dragState: DragState = .unknown
   @Published var lastChecked: Date?
   @Published var checking = false
+  @Published var automaticUpdates = true
+  @Published var version = ""
 
   weak var actions: AppActions?
 
@@ -44,6 +48,7 @@ final class AppState: ObservableObject {
   var rescueKeysBinding: Binding<Int> { Binding(get: { self.rescueKeys }, set: { self.actions?.setRescueKeys($0) }) }
   var watchBinding: Binding<Bool> { Binding(get: { self.watchEnabled }, set: { self.actions?.setWatchdog($0) }) }
   var intervalBinding: Binding<Int> { Binding(get: { self.interval }, set: { self.actions?.setInterval($0) }) }
+  var updatesBinding: Binding<Bool> { Binding(get: { self.automaticUpdates }, set: { self.actions?.setAutomaticUpdates($0) }) }
   var loginBinding: Binding<Bool> { Binding(get: { self.openAtLogin }, set: { self.actions?.setLoginItem($0) }) }
 }
 

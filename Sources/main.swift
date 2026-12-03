@@ -7,6 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, AppAct
   private let watchdog = Watchdog()
   private let rescue = RescueDrag()
   private let state = AppState()
+  private var updater: Updater?
   private lazy var welcome = WelcomeWindowController(state: state)
   private lazy var settings = SettingsWindowController(state: state)
   private var trustTimer: Timer?
@@ -49,6 +50,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, AppAct
     updateIcon()
 
     state.actions = self
+    state.version = AppDelegate.version
+    let updater = Updater()
+    updater.onChange = { [weak self] in self?.updateIcon() }
+    self.updater = updater
     watchdog.onChange = { [weak self] old, new in self?.stateChanged(from: old, to: new) }
 
     if watchdog.enabled { Notifier.shared.requestAuthorization() } else { Notifier.shared.refreshStatus() }
@@ -98,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, AppAct
     state.set(\.notificationsOff, Notifier.shared.denied)
     state.set(\.dragState, watchdog.state)
     state.set(\.lastChecked, watchdog.lastTest)
+    state.set(\.automaticUpdates, updater?.automaticChecks ?? true)
   }
 
   /// Keeps the snapshot fresh while a window is open, so permission changes made in
@@ -207,6 +213,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, AppAct
 
   func openNotificationSettings() { Notifier.shared.openSettings() }
 
+  func setAutomaticUpdates(_ on: Bool) {
+    updater?.automaticChecks = on
+    syncState()
+  }
+
+  @objc func checkForUpdates() { updater?.checkForUpdates() }
+
   // MARK: Status item
 
   private func updateIcon() {
@@ -246,6 +259,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, AppAct
       menu.addItem(item)
     }
 
+    if let version = updater?.pendingVersion {
+      add("Update to DragWatch \(version)…", #selector(checkForUpdates))
+      menu.addItem(.separator())
+    }
     if !servicesStarted {
       add("Finish Setting Up…", #selector(showWelcome))
     } else {
@@ -264,6 +281,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, AppAct
       menu.addItem(.separator())
       add("Settings…", #selector(showSettings), key: ",")
     }
+    add("Check for Updates…", #selector(checkForUpdates))
     add("About DragWatch", #selector(about))
     menu.addItem(.separator())
     add("Quit DragWatch", #selector(quit), key: "q")

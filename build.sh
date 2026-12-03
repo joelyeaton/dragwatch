@@ -21,16 +21,36 @@ BUILD="${BUILD:-1}"
 MIN_OS="13.0"
 SIGN_IDENTITY="${SIGN_IDENTITY:-}"
 
+# Software updates (Sparkle). The public key matches the private update-signing key that
+# Sparkle's generate_keys stored in the releasing Mac's keychain.
+SPARKLE_VERSION="2.10.1"
+SPARKLE_SHA256="1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27"
+SPARKLE="Vendor/Sparkle-$SPARKLE_VERSION"
+FEED_URL="${FEED_URL:-https://raw.githubusercontent.com/joelyeaton/dragwatch/main/appcast.xml}"
+UPDATE_PUBLIC_KEY="${UPDATE_PUBLIC_KEY:-J2EAKodZ3Rz2ylzoAyEXJfwHiU7YnAQyIAVG5DoC2iU=}"
+
 APP="build/$APP_NAME.app"
 OBJ="build/obj"
 rm -rf "$APP" "$OBJ"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$OBJ"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$APP/Contents/Frameworks" "$OBJ"
+
+# --- Sparkle: fetched once from its official release and checked against a pinned checksum
+if [ ! -d "$SPARKLE/Sparkle.framework" ]; then
+  echo "Fetching Sparkle $SPARKLE_VERSION…"
+  TARBALL="$OBJ/Sparkle-$SPARKLE_VERSION.tar.xz"
+  curl -fsSL -o "$TARBALL" "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz"
+  echo "$SPARKLE_SHA256  $TARBALL" | shasum -a 256 -c - >/dev/null || { echo "Sparkle download does not match its pinned checksum." >&2; exit 1; }
+  rm -rf "$SPARKLE" && mkdir -p "$SPARKLE"
+  tar -xJf "$TARBALL" -C "$SPARKLE"
+fi
 
 # --- Compile for both architectures and merge
 for arch in arm64 x86_64; do
-  swiftc -O -swift-version 5 -target "$arch-apple-macos$MIN_OS" Sources/*.swift -o "$OBJ/$APP_NAME-$arch"
+  swiftc -O -swift-version 5 -target "$arch-apple-macos$MIN_OS" -F "$SPARKLE" -framework Sparkle \
+    -Xlinker -rpath -Xlinker @executable_path/../Frameworks Sources/*.swift -o "$OBJ/$APP_NAME-$arch"
 done
 lipo -create "$OBJ/$APP_NAME-arm64" "$OBJ/$APP_NAME-x86_64" -output "$APP/Contents/MacOS/$APP_NAME"
+ditto "$SPARKLE/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
 
 # --- Icon (regenerate the artwork with: swift tools/make-icon.swift Resources/AppIcon-1024.png)
 ICONSET="$OBJ/AppIcon.iconset"
@@ -61,6 +81,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
+  <key>SUFeedURL</key><string>$FEED_URL</string>
+  <key>SUPublicEDKey</key><string>$UPDATE_PUBLIC_KEY</string>
+  <key>SUEnableAutomaticChecks</key><true/>
 </dict>
 </plist>
 PLIST
@@ -70,11 +93,20 @@ if [ -z "$SIGN_IDENTITY" ]; then
   SIGN_IDENTITY="$(security find-identity -v -p codesigning | awk -F'"' '/Developer ID Application/ {print $2; exit}')"
 fi
 if [ -n "$SIGN_IDENTITY" ] && [ "$SIGN_IDENTITY" != "-" ]; then
-  codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID" "$APP"
-  echo "Signed with a Developer ID certificate (hardened runtime, timestamped)."
+  SIGN=(codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY")
+  SIGNED_AS="Signed with a Developer ID certificate (hardened runtime, timestamped)."
 else
-  codesign --force --sign - --identifier "$BUNDLE_ID" "$APP"
-  echo "Signed ad-hoc: fine for this Mac, not for distribution."
+  SIGN=(codesign --force --sign -)
+  SIGNED_AS="Signed ad-hoc: fine for this Mac, not for distribution."
 fi
-codesign --verify --strict "$APP"
+# Sparkle's helpers are signed first, innermost out, then the framework, then the app.
+FW="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
+"${SIGN[@]}" "$FW/XPCServices/Installer.xpc" 2>/dev/null
+"${SIGN[@]}" --preserve-metadata=entitlements "$FW/XPCServices/Downloader.xpc" 2>/dev/null
+"${SIGN[@]}" "$FW/Autoupdate" 2>/dev/null
+"${SIGN[@]}" "$FW/Updater.app" 2>/dev/null
+"${SIGN[@]}" "$APP/Contents/Frameworks/Sparkle.framework" 2>/dev/null
+"${SIGN[@]}" --identifier "$BUNDLE_ID" "$APP"
+echo "$SIGNED_AS"
+codesign --verify --deep --strict "$APP"
 echo "Built $APP ($VERSION, build $BUILD, $(lipo -archs "$APP/Contents/MacOS/$APP_NAME"))"

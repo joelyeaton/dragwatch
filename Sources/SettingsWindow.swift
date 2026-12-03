@@ -59,6 +59,13 @@ private struct SettingsView: View {
           Button("Show in Finder") { state.actions?.showReports() }
         }
       }
+
+      Section {
+        Toggle("Check for updates automatically", isOn: state.updatesBinding)
+        LabeledContent("Version \(state.version)") {
+          Button("Check for Updates…") { state.actions?.checkForUpdates() }
+        }
+      }
     }
     .formStyle(.grouped)
     .frame(width: 460)

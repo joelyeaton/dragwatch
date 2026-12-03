@@ -55,13 +55,15 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
   }
 
-  func post(title: String, body: String, fileToOpen: URL? = nil) {
+  /// `alertIfOff`: when notifications are off, show an alert window instead (for things
+  /// the person must not miss). Pass false for news that can wait.
+  func post(title: String, body: String, fileToOpen: URL? = nil, alertIfOff: Bool = true) {
     center.getNotificationSettings { settings in
       let allowed = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
       guard allowed else {
         DispatchQueue.main.async {
           self.denied = settings.authorizationStatus == .denied
-          self.showAlert(title: title, body: body, fileToOpen: fileToOpen)
+          if alertIfOff { self.showAlert(title: title, body: body, fileToOpen: fileToOpen) }
         }
         return
       }
@@ -74,7 +76,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         guard let error else { return }
         DispatchQueue.main.async {
           Journal.shared.note("could not post notification: \(error.localizedDescription)")
-          self.showAlert(title: title, body: body, fileToOpen: fileToOpen)
+          if alertIfOff { self.showAlert(title: title, body: body, fileToOpen: fileToOpen) }
         }
       }
     }

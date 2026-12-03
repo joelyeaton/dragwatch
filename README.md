@@ -21,6 +21,8 @@ standard title bars carry on working. Logging out resets it.
 
 Reports are saved in `~/Library/Logs/DragWatch`.
 
+DragWatch updates itself through [Sparkle](https://sparkle-project.org).
+
 ## Requirements
 
 macOS 13 or later, and Accessibility permission.
@@ -32,7 +34,8 @@ macOS 13 or later, and Accessibility permission.
 ```
 
 Produces `build/DragWatch.app`, universal, signed with your Developer ID certificate if one
-is in the keychain (ad-hoc otherwise). Bundle identifier, version and build number are set
+is in the keychain (ad-hoc otherwise). The first build downloads Sparkle into `Vendor/` and
+checks it against a pinned checksum. Bundle identifier, version and build number are set
 at the top of `build.sh` and can be overridden from the environment.
 
 Two self-tests can be run from a terminal that has Accessibility permission. Each borrows
@@ -49,8 +52,16 @@ build/DragWatch.app/Contents/MacOS/DragWatch --selftest-rescue   # the rescue dr
 NOTARY_PROFILE=<profile> VERSION=1.0.0 BUILD=1 ./release.sh
 ```
 
-Builds, notarises and staples the app, then packages it as a signed, notarised disk image:
-`build/DragWatch-<version>.dmg`. See the top of `release.sh` for creating the notary profile.
+Builds, notarises and staples the app, packages it as a signed, notarised disk image
+(`build/DragWatch-<version>.dmg`), and rewrites `appcast.xml`, the feed installed copies
+check for updates. Every release needs a higher `BUILD` than the last.
+
+The feed is signed with a Sparkle update key kept in the releasing Mac's keychain
+(`Vendor/Sparkle-*/bin/generate_keys` creates or shows it). Its public half is in `build.sh`.
+Keep a backup of that key: installed copies only accept updates signed with it.
+
+To publish, attach the disk image to a GitHub release, then commit and push `appcast.xml`.
+The exact commands are at the top of `release.sh`.
 
 ## Layout
 
@@ -61,5 +72,11 @@ Builds, notarises and staples the app, then packages it as a signed, notarised d
 - `Sources/SettingsWindow.swift` — the Settings window (SwiftUI)
 - `Sources/AppState.swift` — the state the two windows draw from
 - `Sources/Notifier.swift` — system notifications
+- `Sources/Updater.swift` — software updates (Sparkle)
 - `Sources/main.swift` — menu bar item and app lifecycle
 - `tools/make-icon.swift` — draws the app icon
+- `appcast.xml` — the update feed
+
+## Licence
+
+MIT. See `LICENSE`.
