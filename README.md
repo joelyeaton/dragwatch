@@ -2,22 +2,53 @@
 
 A macOS menu bar app that keeps windows movable when macOS stops dragging them.
 
-## The problem
+DragWatch is a workaround for a bug in macOS 27 Golden Gate. It should stop being needed
+once Apple fixes it.
 
-Apps that draw their own title bars (Chrome, Slack and most Electron apps) start a window
-drag by asking macOS to do it. Occasionally macOS starts refusing that request for the whole
-login session. Those windows can no longer be dragged by their title bars, while apps with
-standard title bars carry on working. Logging out resets it.
+## The bug
+
+On macOS Golden Gate (seen on 27.2.1), window dragging can break partway through a login
+session. When it does:
+
+- Windows of apps that draw their own title bars will not move when you drag them. That
+  covers Chrome and most Electron apps: Slack, VS Code, Claude, Discord and many others.
+- Apps with standard title bars, such as System Settings and Finder, still drag normally.
+- It stays broken until you log out or restart. Quitting the affected apps, relaunching the
+  Dock or closing menu bar utilities does not help.
+
+The cause is in how these apps move their windows. An app with a custom title bar cannot
+rely on the system title bar, so on mouse-down it asks macOS to take over the drag
+(`NSWindow.performDrag(with:)`). In the broken state macOS refuses every such request, from
+every app, and the window never moves. While it is happening, Console shows this from the
+affected apps:
+
+```
+Warning: Window move completed without beginning
+```
+
+What triggers it is not known. On the Mac where it was tracked down it appeared after about
+a week without logging out. If you can reproduce it, the reports DragWatch writes (below)
+are worth attaching to a Feedback Assistant report to Apple.
 
 ## What DragWatch does
 
-- **Rescue drag.** Hold Control + Option and drag anywhere on a window to move it. This goes
-  through the Accessibility API, which keeps working when title-bar dragging is broken.
-- **Watchdog** (optional). About once an hour, when you pause, it runs a half-second check
-  of the failing call. If dragging has broken it notifies you and writes a report of what
-  happened on the Mac since the last check that passed: app launches and quits, sleep and
-  wake, screen lock, display changes and new event taps.
+- **Rescue drag.** Hold Control + Option and drag anywhere on a window to move it. This
+  moves the window through the Accessibility API instead, which keeps working when the bug
+  is active. The keys can be changed in Settings.
+- **Drag check** (optional). About once an hour, when you pause, it runs a half-second test
+  of the call that fails: a small square appears near the bottom-left corner of the screen
+  and the pointer jumps to it and back. If dragging has broken, it notifies you and writes
+  a report of what happened on the Mac since the last test that passed: app launches and
+  quits, sleep and wake, screen lock, display changes and new event taps. That report is
+  the best lead on what sets the bug off.
   If notifications are switched off for DragWatch it shows an alert window instead.
+
+## Install
+
+Download the disk image from the
+[latest release](https://github.com/joelyeaton/dragwatch/releases/latest), open it and drag
+DragWatch to Applications. The first time it runs it asks for Accessibility access, which
+it needs in order to move windows.
 
 Reports are saved in `~/Library/Logs/DragWatch`.
 
